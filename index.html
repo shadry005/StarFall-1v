@@ -1,0 +1,2360 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Starfall Arena 3D — Battle Royale de Estrellas</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #050814;
+      font-family: 'Rajdhani', sans-serif;
+      color: #f8fafc;
+    }
+    .font-display {
+      font-family: 'Orbitron', sans-serif;
+    }
+    canvas#threeCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .glass-panel {
+      background: rgba(10, 16, 32, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+    .gold-glow {
+      box-shadow: 0 0 20px rgba(251, 191, 36, 0.45), inset 0 0 12px rgba(251, 191, 36, 0.2);
+    }
+    .cyan-glow {
+      box-shadow: 0 0 18px rgba(34, 211, 238, 0.35), inset 0 0 10px rgba(34, 211, 238, 0.15);
+    }
+    .btn-3d {
+      transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .btn-3d:hover {
+      transform: translateY(-2px) scale(1.02);
+      filter: brightness(1.12);
+    }
+    .btn-3d:active {
+      transform: translateY(1px) scale(0.98);
+    }
+    /* Retícula dinámica central */
+    #crosshair {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 25;
+      transition: transform 0.06s ease-out;
+    }
+    .ch-line {
+      position: absolute;
+      background-color: #38bdf8;
+      box-shadow: 0 0 6px rgba(56, 189, 248, 0.9);
+      transition: all 0.08s ease-out;
+    }
+    #crosshair.hunter .ch-line {
+      background-color: #fbbf24;
+      box-shadow: 0 0 8px rgba(251, 191, 36, 0.95);
+    }
+    #crosshair.target-enemy .ch-line {
+      background-color: #f43f5e;
+      box-shadow: 0 0 10px rgba(244, 63, 94, 1);
+    }
+    @keyframes pulseGold {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.06); opacity: 0.88; }
+    }
+    .animate-hunter {
+      animation: pulseGold 1.6s infinite ease-in-out;
+    }
+    /* Aviso suave cuando el teléfono está en vertical */
+    #portraitTip {
+      display: none;
+    }
+    @media (orientation: portrait) and (max-width: 900px) {
+      body.playing-match #portraitTip {
+        display: flex;
+      }
+    }
+  </style>
+</head>
+<body class="relative w-full h-full">
+
+  <!-- Lienzo 3D Principal -->
+  <canvas id="threeCanvas"></canvas>
+
+  <!-- Banner suave en modo vertical en móviles para sugerir rotación horizontal -->
+  <div id="portraitTip" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 items-center gap-2 px-3.5 py-2 rounded-2xl bg-amber-500/90 text-slate-950 font-bold text-xs shadow-xl border border-amber-200 max-w-[92vw]">
+    <span>📱↻</span>
+    <span>Gira el dispositivo a <strong>horizontal</strong> para una mejor vista y alcance de botones.</span>
+    <button id="btnPortraitRotate" class="px-2 py-0.5 rounded-lg bg-slate-950 text-amber-300 font-display text-[10px] uppercase">
+      Horizontal
+    </button>
+  </div>
+
+  <!-- Retícula de Apuntado Central -->
+  <div id="crosshair" class="hidden">
+    <!-- Punto central -->
+    <div id="chDot" class="w-1.5 h-1.5 rounded-full bg-white shadow-md -translate-x-1/2 -translate-y-1/2"></div>
+    <!-- Líneas direccionales dinámicas -->
+    <div id="chTop" class="ch-line w-0.5 h-3 -translate-x-1/2" style="top: -18px;"></div>
+    <div id="chBottom" class="ch-line w-0.5 h-3 -translate-x-1/2" style="top: 6px;"></div>
+    <div id="chLeft" class="ch-line h-0.5 w-3 -translate-y-1/2" style="left: -18px;"></div>
+    <div id="chRight" class="ch-line h-0.5 w-3 -translate-y-1/2" style="left: 6px;"></div>
+    <!-- Arco indicador de modo exploración / bloqueo -->
+    <div id="chLockTag" class="absolute top-6 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] font-display font-bold tracking-wider px-2 py-0.5 rounded bg-slate-950/80 text-cyan-300 border border-cyan-500/40">
+      SOLO EMPUJE (&lt;3★)
+    </div>
+  <!-- HUD EN PARTIDA (ESTILO SCI-FI TERCERA PERSONA APAISADO) -->
+  <div id="hud" class="hidden fixed inset-0 z-20 pointer-events-none p-2.5 sm:p-4 flex flex-col justify-between">
+    
+    <!-- Fila Superior: Estado Estrellas/Salud/Vivos (Izq) y Kill Feed/Audio/Pausa/Horizontal (Der) -->
+    <div class="flex items-start justify-between gap-2 w-full max-w-[1680px] mx-auto">
+      
+      <!-- Panel Superior Izquierdo Compacto: Vida, Estrellas de Poder, Daño y Vivos -->
+      <div class="flex flex-col gap-1.5 pointer-events-auto">
+        <div id="starStatusCard" class="glass-panel rounded-xl px-3 py-2 min-w-[215px] sm:min-w-[270px] transition-all duration-300">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="text-lg sm:text-xl">⭐</span>
+              <div>
+                <div class="flex items-baseline gap-1.5">
+                  <span id="hudStarCount" class="font-display font-black text-xl sm:text-2xl text-amber-400 leading-none">0</span>
+                  <span id="hudDamageMult" class="text-[11px] font-display font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                    0.0x DAÑO
+                  </span>
+                </div>
+                <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mt-0.5">
+                  Vivos: <span id="hudAlive" class="text-cyan-300">8/8</span> • Bajas: <span id="hudKills" class="text-rose-400">0</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Barra compacta de Integridad -->
+            <div class="w-20 sm:w-24">
+              <div class="flex justify-between text-[10px] font-display font-bold text-emerald-300 mb-0.5">
+                <span>HP</span>
+                <span id="hudHpText">100</span>
+              </div>
+              <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden border border-slate-700">
+                <div id="hudHpBar" class="h-full bg-gradient-to-r from-emerald-500 to-cyan-400 rounded-full transition-all duration-150" style="width: 100%;"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Estado de Exploración (<3★) o Modo Cazador (3★+) -->
+          <div id="hunterLockBanner" class="mt-1.5 px-2 py-1 rounded-lg bg-cyan-950/80 border border-cyan-500/40 flex items-center justify-between text-[11px]">
+            <span class="font-bold text-cyan-300 flex items-center gap-1">
+              <span>🔒</span> 3★ PARA DAÑO LETAL
+            </span>
+            <span id="hudStarProgressText" class="font-display font-black text-cyan-200">0/3</span>
+          </div>
+        </div>
+
+        <!-- Aviso Pointer Lock si se desbloqueó el ratón en PC -->
+        <div id="pointerLockHint" class="hidden md:flex items-center gap-2 px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-200 text-xs font-bold">
+          <span>🖱️</span> Haz clic para fijar la cámara o arrastra para apuntar
+        </div>
+      </div>
+
+      <!-- Banner Central de Eventos -->
+      <div id="centerBanner" class="hidden self-center text-center px-4 py-2 rounded-2xl bg-slate-950/85 border border-amber-400/60 shadow-2xl gold-glow">
+        <div id="centerBannerTitle" class="font-display font-black text-base sm:text-2xl text-amber-400 tracking-wider uppercase">
+          ⚡ ¡MODO CAZADOR ACTIVADO! ⚡
+        </div>
+        <div id="centerBannerSub" class="text-[11px] sm:text-xs font-bold text-slate-200 uppercase tracking-widest mt-0.5">
+          Ya puedes eliminar rivales y robar sus estrellas
+        </div>
+      </div>
+
+      <!-- Panel Superior Derecho: Botones Horizontal/Audio/Pausa + Kill Feed -->
+      <div class="flex flex-col items-end gap-1.5 pointer-events-auto">
+        <div class="flex items-center gap-1.5 glass-panel rounded-xl px-2 py-1.5 shadow-lg">
+          <button id="btnHudLandscape" title="Rotar a Horizontal / Modo Apaisado" class="btn-3d px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-200 font-display font-bold text-[10px] sm:text-xs flex items-center gap-1">
+            <span>↻</span>
+            <span class="hidden sm:inline">HORIZONTAL</span>
+          </button>
+          <button id="btnMute" title="Audio" class="btn-3d p-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-cyan-300">
+            <svg id="iconSoundOn" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14" />
+            </svg>
+            <svg id="iconSoundOff" class="w-4 h-4 hidden text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6" />
+            </svg>
+          </button>
+          <button id="btnPause" title="Pausa (ESC / P)" class="btn-3d p-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-amber-300">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Kill Feed -->
+        <div id="killFeed" class="flex flex-col items-end gap-1 max-w-[210px] sm:max-w-[270px] pointer-events-none"></div>
+      </div>
+    </div>
+
+    <!-- Fila Inferior: Joystick / Dash (Izq) y Cluster de Acción + Radar Táctico (Der) -->
+    <div class="flex items-end justify-between w-full max-w-[1680px] mx-auto">
+      
+      <!-- Panel Inferior Izquierdo: Indicador Dash Escritorio + Espacio para Thumbstick Táctil -->
+      <div class="flex flex-col gap-2 pointer-events-auto">
+        <div class="hidden md:block glass-panel rounded-xl px-3 py-2 min-w-[185px] shadow-lg">
+          <div class="flex justify-between items-center text-[10px] font-bold uppercase tracking-wider mb-1">
+            <span class="text-sky-300">Dash [SHIFT]</span>
+            <span id="hudDashText" class="text-sky-200">LISTO</span>
+          </div>
+          <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+            <div id="hudDashBar" class="h-full bg-gradient-to-r from-sky-500 to-indigo-400 rounded-full transition-all duration-75" style="width: 100%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Ayuda de controles en escritorio -->
+      <div class="hidden xl:flex items-center gap-2 glass-panel px-3.5 py-1.5 rounded-xl text-[11px] text-slate-300">
+        <span><strong class="text-cyan-300">WASD</strong> Mover</span>
+        <span class="text-slate-600">•</span>
+        <span><strong class="text-cyan-300">ESPACIO</strong> Saltar</span>
+        <span class="text-slate-600">•</span>
+        <span><strong class="text-sky-300">SHIFT</strong> Dash</span>
+        <span class="text-slate-600">•</span>
+        <span><strong class="text-amber-300">CLIC IZQ</strong> Disparar</span>
+        <span class="text-slate-600">•</span>
+        <span><strong class="text-rose-300">CLIC DER / F</strong> Apuntado Zoom</span>
+      </div>
+
+      <!-- Esquina Inferior Derecha: Radar Circular 2D al estilo shooter sci-fi -->
+      <div class="relative rounded-full p-1 glass-panel shadow-xl pointer-events-auto">
+        <canvas id="radarCanvas" width="128" height="128" class="rounded-full block w-[88px] h-[88px] sm:w-[116px] sm:h-[116px]"></canvas>
+        <div class="absolute bottom-0.5 left-1/2 -translate-x-1/2 px-1.5 rounded-full bg-slate-950/90 border border-slate-700 text-[8px] font-display font-bold tracking-widest text-cyan-300">
+          RADAR
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONTROLES TÁCTILES ORIENTADOS A MODO HORIZONTAL / APAISADO -->
+  <div id="mobileControls" class="hidden fixed inset-0 z-25 pointer-events-none md:hidden">
+    <!-- Joystick Izquierdo: Movimiento -->
+    <div id="touchMoveZone" class="fixed bottom-4 left-4 w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-slate-900/55 border-2 border-cyan-400/45 backdrop-blur-sm pointer-events-auto flex items-center justify-center">
+      <div id="touchMoveKnob" class="w-10 h-10 rounded-full bg-cyan-400/80 shadow-lg shadow-cyan-500/40 pointer-events-none"></div>
+    </div>
+
+    <!-- Zona Derecha de Giro/Apuntado de Cámara (deja libre el radar inferior derecho) -->
+    <div id="touchLookZone" class="fixed top-16 right-0 bottom-32 w-[56%] pointer-events-auto"></div>
+
+    <!-- Cluster Ergonómico de Botones para Pulgar Derecho en Horizontal -->
+    <div class="fixed bottom-4 right-28 sm:right-36 flex items-end gap-2.5 pointer-events-auto">
+      <div class="flex flex-col gap-2">
+        <button id="btnMobileZoom" class="px-3 py-2 rounded-xl bg-slate-900/85 active:bg-cyan-500 border border-cyan-400/60 font-display font-bold text-[10px] text-cyan-200 shadow-lg">
+          ZOOM
+        </button>
+        <button id="btnMobileDash" class="px-3 py-2 rounded-xl bg-slate-900/85 active:bg-sky-500 border border-sky-400/60 font-display font-bold text-[10px] text-sky-200 shadow-lg">
+          DASH
+        </button>
+        <button id="btnMobileJump" class="px-3 py-2 rounded-xl bg-slate-900/85 active:bg-emerald-500 border border-emerald-400/60 font-display font-bold text-[10px] text-emerald-200 shadow-lg">
+          SALTO
+        </button>
+      </div>
+      <button id="btnMobileFire" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br from-amber-400 to-rose-500 active:scale-95 border-2 border-white/85 font-display font-black text-xs text-slate-950 shadow-xl shadow-rose-500/40 flex items-center justify-center">
+        FUEGO
+      </button>
+    </div>
+  </div>
+
+  <!-- PANTALLA DE INICIO -->
+  <div id="startScreen" class="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
+    <div class="max-w-3xl w-full my-auto glass-panel rounded-3xl p-5 sm:p-7 shadow-2xl border border-cyan-500/30">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 text-xs font-bold uppercase tracking-widest">
+          <span>⭐</span> Battle Royale 3D • Último en Pie
+        </div>
+        <button id="btnMenuLandscape" type="button" class="btn-3d px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/50 text-cyan-300 font-display font-bold text-xs flex items-center gap-1.5">
+          <span>↻</span> Rotar a Horizontal / Modo Apaisado
+        </button>
+      </div>
+
+      <div class="text-center mb-5">
+        <h1 class="font-display font-black text-3xl sm:text-5xl tracking-tight bg-gradient-to-r from-cyan-300 via-white to-amber-400 bg-clip-text text-transparent">
+          STARFALL ARENA 3D
+        </h1>
+        <p class="text-slate-300 text-xs sm:text-sm mt-1.5 max-w-xl mx-auto">
+          Explora la arena 3D, reúne <strong class="text-amber-300">3 Estrellas de Poder</strong> para activar tus armas letales, caza a los 7 rivales y reclama sus estrellas para multiplicar tu daño.
+        </p>
+      </div>
+
+      <!-- Reglas Clave Visuales -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+        <div class="bg-slate-900/85 border border-cyan-500/30 rounded-2xl p-3.5">
+          <div class="text-cyan-400 font-display font-bold text-xs uppercase tracking-wider mb-1">1. Fase Exploración (0-2★)</div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Busca estrellas doradas con haces de luz en la arena. Con menos de 3 estrellas tus disparos solo empujan sin eliminar.
+          </p>
+        </div>
+        <div class="bg-slate-900/85 border border-amber-500/40 rounded-2xl p-3.5">
+          <div class="text-amber-400 font-display font-bold text-xs uppercase tracking-wider mb-1">2. Modo Cazador (3★+)</div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Al juntar 3 estrellas desbloqueas daño real. Cada estrella extra aumenta tu multiplicador de daño (+35% por estrella).
+          </p>
+        </div>
+        <div class="bg-slate-900/85 border border-rose-500/30 rounded-2xl p-3.5">
+          <div class="text-rose-400 font-display font-bold text-xs uppercase tracking-wider mb-1">3. Botín Estelar</div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Al eliminar a un rival, suelta todas sus estrellas acumuladas más un bono. ¡El último superviviente gana!
+          </p>
+        </div>
+      </div>
+
+      <!-- Personalización rápida de color de armadura + Récord -->
+      <div class="flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-950/75 border border-slate-800 rounded-2xl p-4 mb-6">
+        <div class="flex items-center gap-3">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Color de Traje:</span>
+          <div id="colorPicker" class="flex gap-2">
+            <button data-color="#22d3ee" class="w-7 h-7 rounded-full bg-cyan-400 ring-2 ring-white scale-110 transition-transform"></button>
+            <button data-color="#34d399" class="w-7 h-7 rounded-full bg-emerald-400 opacity-75 hover:opacity-100 transition-transform"></button>
+            <button data-color="#e879f9" class="w-7 h-7 rounded-full bg-fuchsia-400 opacity-75 hover:opacity-100 transition-transform"></button>
+            <button data-color="#fb923c" class="w-7 h-7 rounded-full bg-orange-400 opacity-75 hover:opacity-100 transition-transform"></button>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-4 text-center sm:text-right">
+          <div>
+            <div class="text-[10px] uppercase tracking-widest text-slate-400 font-bold">Victorias</div>
+            <div id="menuWins" class="font-display font-black text-lg text-amber-400">0</div>
+          </div>
+          <div class="h-7 w-px bg-slate-800"></div>
+          <div>
+            <div class="text-[10px] uppercase tracking-widest text-slate-400 font-bold">Récord Estrellas</div>
+            <div id="menuMaxStars" class="font-display font-black text-lg text-cyan-400">0 ★</div>
+          </div>
+        </div>
+      </div>
+
+      <button id="btnStartGame" class="btn-3d w-full py-4 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-amber-400 text-slate-950 font-display font-black text-lg sm:text-xl tracking-wider uppercase shadow-xl shadow-cyan-500/25">
+        🚀 DESPLEGAR EN LA ARENA 3D
+      </button>
+    </div>
+  </div>
+
+  <!-- PANTALLA DE PAUSA -->
+  <div id="pauseScreen" class="hidden fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+    <div class="max-w-md w-full glass-panel rounded-3xl p-6 sm:p-8 text-center shadow-2xl">
+      <h2 class="font-display font-black text-3xl text-white tracking-wide mb-2">PAUSA TÁCTICA</h2>
+      <p class="text-slate-400 text-sm mb-6">La simulación de combate está detenida.</p>
+      <div class="flex flex-col gap-3">
+        <button id="btnResume" class="btn-3d w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-display font-black uppercase tracking-wider">
+          Continuar Combate
+        </button>
+        <button id="btnPauseRestart" class="btn-3d w-full py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-display font-bold uppercase tracking-wider">
+          Reiniciar Partida
+        </button>
+        <button id="btnPauseMenu" class="btn-3d w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-display font-bold uppercase tracking-wider">
+          Menú Principal
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PANTALLA DE FIN DE PARTIDA (VICTORIA / DERROTA) -->
+  <div id="endScreen" class="hidden fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
+    <div id="endCard" class="max-w-lg w-full glass-panel rounded-3xl p-6 sm:p-8 text-center shadow-2xl">
+      <div id="endBadge" class="inline-block px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-widest mb-2">
+        RESULTADO DE LA ARENA
+      </div>
+      <h2 id="endTitle" class="font-display font-black text-3xl sm:text-5xl tracking-wide mb-1">
+        ¡ÚLTIMO EN PIE!
+      </h2>
+      <p id="endSubtitle" class="text-slate-300 text-sm mb-6">
+        Has dominado Starfall Arena 3D con tu poder estelar.
+      </p>
+
+      <div class="grid grid-cols-3 gap-3 mb-6">
+        <div class="bg-slate-950/90 border border-slate-800 p-3.5 rounded-2xl">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Puesto Final</div>
+          <div id="statRank" class="font-display font-black text-2xl text-cyan-400 mt-0.5">#1</div>
+        </div>
+        <div class="bg-slate-950/90 border border-slate-800 p-3.5 rounded-2xl">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Eliminaciones</div>
+          <div id="statKills" class="font-display font-black text-2xl text-rose-400 mt-0.5">0</div>
+        </div>
+        <div class="bg-slate-950/90 border border-slate-800 p-3.5 rounded-2xl">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Estrellas Máx</div>
+          <div id="statStars" class="font-display font-black text-2xl text-amber-400 mt-0.5">0 ★</div>
+        </div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-3">
+        <button id="btnPlayAgain" class="btn-3d flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-cyan-400 to-amber-400 text-slate-950 font-display font-black uppercase tracking-wider shadow-lg">
+          Jugar de Nuevo
+        </button>
+        <button id="btnEndMenu" class="btn-3d flex-1 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-display font-bold uppercase tracking-wider">
+          Menú Principal
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * =========================================================================
+     * STARFALL ARENA 3D — BATTLE ROYALE EN TERCERA PERSONA CON THREE.JS
+     * =========================================================================
+     */
+
+    // -------------------------------------------------------------------------
+    // 1. MOTOR DE AUDIO SINTETIZADO (WEB AUDIO API)
+    // -------------------------------------------------------------------------
+    class SoundFX {
+      constructor() {
+        this.ctx = null;
+        this.muted = false;
+      }
+
+      init() {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) this.ctx = new AC();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      }
+
+      toggleMute() {
+        this.muted = !this.muted;
+        return this.muted;
+      }
+
+      tone(f1, f2, dur, type = 'sine', vol = 0.14) {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(f1, now);
+          if (f2) osc.frequency.exponentialRampToValueAtTime(Math.max(25, f2), now + dur);
+          gain.gain.setValueAtTime(vol, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + dur);
+        } catch (e) {}
+      }
+
+      playStarPickup(totalStars) {
+        const pitchBoost = Math.min(400, totalStars * 45);
+        this.tone(520 + pitchBoost, 880 + pitchBoost, 0.14, 'sine', 0.18);
+        setTimeout(() => this.tone(780 + pitchBoost, 1320 + pitchBoost, 0.18, 'triangle', 0.16), 75);
+      }
+
+      playHunterUnlock() {
+        // Fanfarria épica ascendente al llegar a 3 estrellas
+        const notes = [440, 554, 659, 880];
+        notes.forEach((freq, idx) => {
+          setTimeout(() => this.tone(freq, freq * 1.15, 0.25, 'triangle', 0.2), idx * 80);
+        });
+      }
+
+      playLaser(stars) {
+        if (stars < 3) {
+          // Disparo ligero de advertencia/empuje
+          this.tone(420, 220, 0.08, 'sine', 0.09);
+        } else {
+          // Láser de combate escalado con estrellas
+          const base = 560 + Math.min(350, (stars - 3) * 45);
+          this.tone(base, 130, 0.13, 'sawtooth', 0.15);
+          this.tone(base * 0.5, 70, 0.15, 'square', 0.08);
+        }
+      }
+
+      playHit(lethal) {
+        if (lethal) {
+          this.tone(240, 85, 0.09, 'sawtooth', 0.14);
+        } else {
+          this.tone(350, 500, 0.06, 'sine', 0.08);
+        }
+      }
+
+      playJump() {
+        this.tone(180, 380, 0.14, 'sine', 0.12);
+      }
+
+      playDash() {
+        this.tone(320, 90, 0.18, 'triangle', 0.16);
+      }
+
+      playElimination() {
+        this.tone(280, 55, 0.35, 'sawtooth', 0.24);
+        setTimeout(() => this.tone(440, 660, 0.22, 'triangle', 0.16), 110);
+      }
+
+      playVictory() {
+        [523, 659, 784, 1046].forEach((n, i) => {
+          setTimeout(() => this.tone(n, n * 1.05, 0.32, 'triangle', 0.2), i * 120);
+        });
+      }
+
+      playDefeat() {
+        [330, 293, 246, 196].forEach((n, i) => {
+          setTimeout(() => this.tone(n, n * 0.9, 0.3, 'sawtooth', 0.16), i * 140);
+        });
+      }
+    }
+
+    const sfx = new SoundFX();
+
+    // -------------------------------------------------------------------------
+    // 2. CONFIGURACIÓN GLOBAL DE LA ARENA Y ESTADÍSTICAS LOCALES
+    // -------------------------------------------------------------------------
+    const ARENA_HALF = 85; // Arena de 170x170 unidades 3D
+    const TOTAL_COMBATANTS = 8; // 1 Jugador + 7 Bots
+    const TARGET_WORLD_STARS = 22; // Estrellas activas en el mapa
+
+    let playerSuitColor = '#22d3ee';
+    let gameState = 'MENU'; // MENU, PLAYING, PAUSED, ENDED
+    let lastTime = 0;
+
+    // Persistencia local
+    const STATS_KEY = 'starfall_arena_3d_stats';
+    function loadSavedStats() {
+      try {
+        const raw = localStorage.getItem(STATS_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch (e) {}
+      return { wins: 0, maxStars: 0 };
+    }
+    function saveStats(won, starsReached) {
+      const current = loadSavedStats();
+      if (won) current.wins += 1;
+      if (starsReached > current.maxStars) current.maxStars = starsReached;
+      try {
+        localStorage.setItem(STATS_KEY, JSON.stringify(current));
+      } catch (e) {}
+      updateMenuStats();
+    }
+    function updateMenuStats() {
+      const s = loadSavedStats();
+      document.getElementById('menuWins').textContent = s.wins;
+      document.getElementById('menuMaxStars').textContent = `${s.maxStars} ★`;
+    }
+
+    // Cálculo de multiplicador de daño según estrellas
+    function getDamageMultiplier(stars) {
+      if (stars < 3) return 0; // Fase exploración: sin daño letal
+      return 1 + (stars - 3) * 0.35; // 3★ = 1.0x, 4★ = 1.35x, 5★ = 1.70x, etc.
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. INICIALIZACIÓN DE THREE.JS (ESCENA, CÁMARA, LUCES, TEXTURAS)
+    // -------------------------------------------------------------------------
+    const canvas = document.getElementById('threeCanvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#070d1f');
+    scene.fog = new THREE.FogExp2('#070d1f', 0.0085);
+
+    const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.2, 260);
+
+    // Iluminación atmosférica sci-fi
+    const hemiLight = new THREE.HemisphereLight('#7dd3fc', '#0f172a', 0.85);
+    hemiLight.position.set(0, 60, 0);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight('#f8fafc', 1.25);
+    dirLight.position.set(55, 85, 45);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 2048;
+    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.camera.near = 10;
+    dirLight.shadow.camera.far = 210;
+    const dShadow = 92;
+    dirLight.shadow.camera.left = -dShadow;
+    dirLight.shadow.camera.right = dShadow;
+    dirLight.shadow.camera.top = dShadow;
+    dirLight.shadow.camera.bottom = -dShadow;
+    dirLight.shadow.bias = -0.0005;
+    scene.add(dirLight);
+
+    // Luz de acento cálida desde el horizonte opuesto
+    const rimLight = new THREE.DirectionalLight('#f59e0b', 0.45);
+    rimLight.position.set(-60, 35, -55);
+    scene.add(rimLight);
+
+    // Textura procedural para el suelo futurista con cuadrícula luminosa
+    function createArenaFloorTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const g = c.getContext('2d');
+
+      g.fillStyle = '#0b1326';
+      g.fillRect(0, 0, 512, 512);
+
+      // Subcuadrícula tenue
+      g.strokeStyle = 'rgba(56, 189, 248, 0.09)';
+      g.lineWidth = 2;
+      for (let i = 0; i <= 512; i += 64) {
+        g.beginPath();
+        g.moveTo(i, 0);
+        g.lineTo(i, 512);
+        g.moveTo(0, i);
+        g.lineTo(512, i);
+        g.stroke();
+      }
+
+      // Borde principal del azulejo
+      g.strokeStyle = 'rgba(34, 211, 238, 0.28)';
+      g.lineWidth = 4;
+      g.strokeRect(2, 2, 508, 508);
+
+      // Detalles en esquinas
+      g.fillStyle = 'rgba(251, 191, 36, 0.25)';
+      g.fillRect(10, 10, 8, 8);
+      g.fillRect(494, 494, 8, 8);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(22, 22);
+      tex.anisotropy = 4;
+      return tex;
+    }
+
+    // Suelo de la arena
+    const floorGeo = new THREE.PlaneGeometry(ARENA_HALF * 2, ARENA_HALF * 2);
+    const floorMat = new THREE.MeshStandardMaterial({
+      map: createArenaFloorTexture(),
+      roughness: 0.65,
+      metalness: 0.25
+    });
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.rotation.x = -Math.PI / 2;
+    floorMesh.receiveShadow = true;
+    scene.add(floorMesh);
+
+    // Cúpula celeste con estrellas lejanas
+    function createSkyDome() {
+      const starGeo = new THREE.BufferGeometry();
+      const count = 900;
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.random() * Math.PI * 0.48;
+        const r = 175 + Math.random() * 40;
+        positions[i * 3] = Math.cos(theta) * Math.sin(phi) * r;
+        positions[i * 3 + 1] = Math.cos(phi) * r + 10;
+        positions[i * 3 + 2] = Math.sin(theta) * Math.sin(phi) * r;
+      }
+      starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const starMat = new THREE.PointsMaterial({ color: '#bae6fd', size: 1.1, transparent: true, opacity: 0.85 });
+      scene.add(new THREE.Points(starGeo, starMat));
+    }
+    createSkyDome();
+
+    // -------------------------------------------------------------------------
+    // 4. OBSTÁCULOS 3D, COBERTURAS Y MUROS PERIMETRALES
+    // -------------------------------------------------------------------------
+    let colliders = []; // { minX, maxX, minZ, maxZ, height, mesh }
+    const obstacleGroup = new THREE.Group();
+    scene.add(obstacleGroup);
+
+    function addBoxObstacle(x, z, w, h, d, color = '#1e293b', accentColor = '#38bdf8') {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.45,
+        metalness: 0.55
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, h / 2, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+
+      // Franja luminosa superior para estética sci-fi
+      const trimGeo = new THREE.BoxGeometry(w + 0.12, 0.22, d + 0.12);
+      const trimMat = new THREE.MeshBasicMaterial({ color: accentColor });
+      const trim = new THREE.Mesh(trimGeo, trimMat);
+      trim.position.y = h / 2 - 0.35;
+      mesh.add(trim);
+
+      obstacleGroup.add(mesh);
+
+      colliders.push({
+        minX: x - w / 2,
+        maxX: x + w / 2,
+        minZ: z - d / 2,
+        maxZ: z + d / 2,
+        height: h,
+        mesh
+      });
+    }
+
+    function buildArenaMap() {
+      while (obstacleGroup.children.length > 0) {
+        obstacleGroup.remove(obstacleGroup.children[0]);
+      }
+      colliders = [];
+
+      // Muros perimetrales de energía
+      const wallThick = 3;
+      const wallHeight = 7;
+      addBoxObstacle(0, -ARENA_HALF - wallThick / 2, ARENA_HALF * 2 + wallThick * 2, wallHeight, wallThick, '#0f172a', '#22d3ee');
+      addBoxObstacle(0, ARENA_HALF + wallThick / 2, ARENA_HALF * 2 + wallThick * 2, wallHeight, wallThick, '#0f172a', '#22d3ee');
+      addBoxObstacle(-ARENA_HALF - wallThick / 2, 0, wallThick, wallHeight, ARENA_HALF * 2, '#0f172a', '#22d3ee');
+      addBoxObstacle(ARENA_HALF + wallThick / 2, 0, wallThick, wallHeight, ARENA_HALF * 2, '#0f172a', '#22d3ee');
+
+      // Santuario Central (4 pilares altos + plataforma baja central)
+      addBoxObstacle(0, 0, 9, 1.3, 9, '#1e293b', '#fbbf24');
+      const centerOffset = 14;
+      addBoxObstacle(-centerOffset, -centerOffset, 4.2, 8.5, 4.2, '#172033', '#38bdf8');
+      addBoxObstacle(centerOffset, -centerOffset, 4.2, 8.5, 4.2, '#172033', '#38bdf8');
+      addBoxObstacle(-centerOffset, centerOffset, 4.2, 8.5, 4.2, '#172033', '#38bdf8');
+      addBoxObstacle(centerOffset, centerOffset, 4.2, 8.5, 4.2, '#172033', '#38bdf8');
+
+      // Muros tácticos de cobertura en los 4 puntos cardinales
+      addBoxObstacle(0, -34, 16, 3.2, 2.6, '#1e293b', '#38bdf8');
+      addBoxObstacle(0, 34, 16, 3.2, 2.6, '#1e293b', '#38bdf8');
+      addBoxObstacle(-34, 0, 2.6, 3.2, 16, '#1e293b', '#38bdf8');
+      addBoxObstacle(34, 0, 2.6, 3.2, 16, '#1e293b', '#38bdf8');
+
+      // Ruinas / estructuras en los 4 cuadrantes exteriores
+      const quadrants = [
+        { x: -48, z: -48 },
+        { x: 48, z: -48 },
+        { x: -48, z: 48 },
+        { x: 48, z: 48 }
+      ];
+      quadrants.forEach(q => {
+        addBoxObstacle(q.x, q.z, 7.5, 6.5, 7.5, '#162032', '#a855f7');
+        addBoxObstacle(q.x + (q.x > 0 ? -12 : 12), q.z, 6, 2.5, 3, '#1e293b', '#38bdf8');
+        addBoxObstacle(q.x, q.z + (q.z > 0 ? -12 : 12), 3, 2.5, 6, '#1e293b', '#38bdf8');
+      });
+
+      // Bloques dispersos adicionales para cobertura dinámica
+      const extraBlocks = [
+        { x: -24, z: -58, w: 5, h: 3.5, d: 5 },
+        { x: 24, z: -58, w: 5, h: 3.5, d: 5 },
+        { x: -24, z: 58, w: 5, h: 3.5, d: 5 },
+        { x: 24, z: 58, w: 5, h: 3.5, d: 5 },
+        { x: -62, z: -18, w: 4.5, h: 4, d: 6 },
+        { x: 62, z: 18, w: 4.5, h: 4, d: 6 }
+      ];
+      extraBlocks.forEach(b => addBoxObstacle(b.x, b.z, b.w, b.h, b.d, '#1e293b', '#0ea5e9'));
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. GEOMETRÍA Y MODELO 3D DE ESTRELLAS DE PODER
+    // -------------------------------------------------------------------------
+    function createStarMesh(scale = 1) {
+      const group = new THREE.Group();
+
+      // Forma de estrella de 5 puntas extruida
+      const shape = new THREE.Shape();
+      const spikes = 5;
+      const outerR = 0.85 * scale;
+      const innerR = 0.38 * scale;
+      for (let i = 0; i < spikes * 2; i++) {
+        const r = i % 2 === 0 ? outerR : innerR;
+        const angle = (i * Math.PI) / spikes - Math.PI / 2;
+        const x = Math.cos(angle) * r;
+        const y = Math.sin(angle) * r;
+        if (i === 0) shape.moveTo(x, y);
+        else shape.lineTo(x, y);
+      }
+      shape.closePath();
+
+      const extrudeSettings = {
+        depth: 0.25 * scale,
+        bevelEnabled: true,
+        bevelSegments: 2,
+        steps: 1,
+        bevelSize: 0.08 * scale,
+        bevelThickness: 0.08 * scale
+      };
+
+      const geo = new THREE.ExtrudeGeometry(shape, extrudeSettings);
+      geo.center();
+      const mat = new THREE.MeshStandardMaterial({
+        color: '#fbbf24',
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.85,
+        roughness: 0.2,
+        metalness: 0.8
+      });
+      const starMesh = new THREE.Mesh(geo, mat);
+      starMesh.castShadow = true;
+      group.add(starMesh);
+
+      return group;
+    }
+
+    let worldStars = [];
+    const starsGroup = new THREE.Group();
+    scene.add(starsGroup);
+
+    function isPositionFree(x, z, radius = 1.6) {
+      if (Math.abs(x) > ARENA_HALF - 3 || Math.abs(z) > ARENA_HALF - 3) return false;
+      for (const c of colliders) {
+        if (x + radius > c.minX && x - radius < c.maxX && z + radius > c.minZ && z - radius < c.maxZ) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function spawnWorldStar(forcedPos = null, scatterVel = null) {
+      let x = 0;
+      let z = 0;
+
+      if (forcedPos) {
+        x = forcedPos.x;
+        z = forcedPos.z;
+      } else {
+        for (let attempt = 0; attempt < 30; attempt++) {
+          const rx = (Math.random() * 2 - 1) * (ARENA_HALF - 6);
+          const rz = (Math.random() * 2 - 1) * (ARENA_HALF - 6);
+          if (isPositionFree(rx, rz, 1.8)) {
+            x = rx;
+            z = rz;
+            break;
+          }
+        }
+      }
+
+      const wrapper = new THREE.Group();
+      wrapper.position.set(x, 1.35, z);
+
+      const starVisual = createStarMesh(1.0);
+      wrapper.add(starVisual);
+
+      // Haz de luz vertical translúcido para localizar estrellas al explorar
+      const beamGeo = new THREE.CylinderGeometry(0.18, 0.55, 16, 12, 1, true);
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: '#fbbf24',
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.y = 7.5;
+      wrapper.add(beam);
+
+      // Anillo en el suelo
+      const ringGeo = new THREE.RingGeometry(0.7, 1.05, 24);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#fbbf24',
+        transparent: true,
+        opacity: 0.45,
+        side: THREE.DoubleSide
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = -1.28;
+      wrapper.add(ring);
+
+      starsGroup.add(wrapper);
+
+      worldStars.push({
+        mesh: wrapper,
+        starVisual,
+        x,
+        y: 1.35,
+        z,
+        vx: scatterVel ? scatterVel.x : 0,
+        vy: scatterVel ? scatterVel.y : 0,
+        vz: scatterVel ? scatterVel.z : 0,
+        phase: Math.random() * Math.PI * 2,
+        pickupDelay: scatterVel ? 0.35 : 0
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. PERSONAJES 3D ARTICULADOS (JUGADOR Y BOTS)
+    // -------------------------------------------------------------------------
+    const BOT_NAMES = [
+      'Kael-X', 'NovaPrime', 'Valkiria', 'Orion-9', 'Zed-Zero', 'Aether', 'SombraV'
+    ];
+    const BOT_COLORS = [
+      '#f43f5e', '#a855f7', '#fb923c', '#ec4899', '#38bdf8', '#4ade80', '#facc15'
+    ];
+
+    let combatants = [];
+    let playerEntity = null;
+    const combatantsGroup = new THREE.Group();
+    scene.add(combatantsGroup);
+
+    function createCharacterModel(primaryColor, isPlayer) {
+      const root = new THREE.Group();
+
+      const armorMat = new THREE.MeshStandardMaterial({
+        color: primaryColor,
+        roughness: 0.35,
+        metalness: 0.65
+      });
+      const darkMat = new THREE.MeshStandardMaterial({
+        color: '#0f172a',
+        roughness: 0.5,
+        metalness: 0.4
+      });
+      const visorMat = new THREE.MeshBasicMaterial({
+        color: '#ffffff'
+      });
+
+      // Piernas articuladas
+      const legGeo = new THREE.BoxGeometry(0.32, 0.85, 0.34);
+      const leftLeg = new THREE.Mesh(legGeo, darkMat);
+      leftLeg.position.set(-0.24, 0.425, 0);
+      leftLeg.castShadow = true;
+      root.add(leftLeg);
+
+      const rightLeg = new THREE.Mesh(legGeo, darkMat);
+      rightLeg.position.set(0.24, 0.425, 0);
+      rightLeg.castShadow = true;
+      root.add(rightLeg);
+
+      // Torso con armadura
+      const torsoGroup = new THREE.Group();
+      torsoGroup.position.set(0, 1.32, 0);
+      root.add(torsoGroup);
+
+      const torsoMesh = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.95, 0.52), armorMat);
+      torsoMesh.castShadow = true;
+      torsoGroup.add(torsoMesh);
+
+      // Mochila propulsora
+      const packMesh = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.65, 0.28), darkMat);
+      packMesh.position.set(0, 0.05, 0.36);
+      torsoGroup.add(packMesh);
+
+      // Cabeza con visor brillante
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, 0.78, 0);
+      torsoGroup.add(headGroup);
+
+      const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.52, 0.54), armorMat);
+      headMesh.castShadow = true;
+      headGroup.add(headMesh);
+
+      const visorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.08), visorMat);
+      visorMesh.position.set(0, 0.03, -0.26); // Mirando hacia -Z (adelante)
+      headGroup.add(visorMesh);
+
+      // Brazo derecho + Bláster de Energía
+      const weaponPivot = new THREE.Group();
+      weaponPivot.position.set(0.54, 0.15, -0.1);
+      torsoGroup.add(weaponPivot);
+
+      const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.65), darkMat);
+      armMesh.position.set(0, 0, -0.2);
+      weaponPivot.add(armMesh);
+
+      const gunMesh = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.95), armorMat);
+      gunMesh.position.set(0, 0.02, -0.58);
+      gunMesh.castShadow = true;
+      weaponPivot.add(gunMesh);
+
+      const muzzleTip = new THREE.Object3D();
+      muzzleTip.position.set(0, 0.04, -1.1);
+      weaponPivot.add(muzzleTip);
+
+      // Brazo izquierdo de apoyo
+      const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.65, 0.24), darkMat);
+      leftArm.position.set(-0.56, -0.05, -0.1);
+      leftArm.rotation.x = 0.35;
+      torsoGroup.add(leftArm);
+
+      // Aura de suelo para Modo Cazador (>= 3 estrellas)
+      const auraGeo = new THREE.RingGeometry(0.95, 1.35, 32);
+      const auraMat = new THREE.MeshBasicMaterial({
+        color: '#fbbf24',
+        transparent: true,
+        opacity: 0.75,
+        side: THREE.DoubleSide
+      });
+      const hunterAura = new THREE.Mesh(auraGeo, auraMat);
+      hunterAura.rotation.x = -Math.PI / 2;
+      hunterAura.position.y = 0.06;
+      hunterAura.visible = false;
+      root.add(hunterAura);
+
+      // Grupo donde orbitan visualmente las estrellas recolectadas
+      const orbitGroup = new THREE.Group();
+      orbitGroup.position.y = 1.55;
+      root.add(orbitGroup);
+
+      // Barra de vida 3D flotante sobre bots
+      let hpSprite = null;
+      if (!isPlayer) {
+        const barBg = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.4, 0.18),
+          new THREE.MeshBasicMaterial({ color: '#090d16', side: THREE.DoubleSide })
+        );
+        barBg.position.y = 2.85;
+        root.add(barBg);
+
+        const barFill = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.32, 0.12),
+          new THREE.MeshBasicMaterial({ color: primaryColor, side: THREE.DoubleSide })
+        );
+        barFill.position.z = 0.01;
+        barBg.add(barFill);
+        hpSprite = { bg: barBg, fill: barFill };
+      }
+
+      return {
+        root,
+        leftLeg,
+        rightLeg,
+        torsoGroup,
+        weaponPivot,
+        muzzleTip,
+        hunterAura,
+        orbitGroup,
+        hpSprite
+      };
+    }
+
+    function updateCombatantOrbitStars(entity) {
+      const group = entity.model.orbitGroup;
+      const visualCount = Math.min(10, entity.stars); // Máximo 10 estrellas orbitando visualmente
+
+      while (group.children.length > visualCount) {
+        group.remove(group.children[group.children.length - 1]);
+      }
+      while (group.children.length < visualCount) {
+        const miniStar = createStarMesh(0.32);
+        group.add(miniStar);
+      }
+
+      entity.model.hunterAura.visible = entity.stars >= 3;
+    }
+
+    function spawnCombatants() {
+      while (combatantsGroup.children.length > 0) {
+        combatantsGroup.remove(combatantsGroup.children[0]);
+      }
+      combatants = [];
+
+      // Puntos de aparición distribuidos alrededor de la arena
+      const spawnPoints = [];
+      for (let i = 0; i < TOTAL_COMBATANTS; i++) {
+        const angle = (Math.PI * 2 * i) / TOTAL_COMBATANTS;
+        const dist = 62;
+        let sx = Math.cos(angle) * dist;
+        let sz = Math.sin(angle) * dist;
+        if (!isPositionFree(sx, sz, 1.5)) {
+          sx *= 0.78;
+          sz *= 0.78;
+        }
+        spawnPoints.push({ x: sx, z: sz, yaw: angle + Math.PI / 2 });
+      }
+
+      // Crear Jugador
+      const pSpawn = spawnPoints[0];
+      const pModel = createCharacterModel(playerSuitColor, true);
+      pModel.root.position.set(pSpawn.x, 0, pSpawn.z);
+      combatantsGroup.add(pModel.root);
+
+      playerEntity = {
+        id: 'player',
+        name: 'Tú',
+        isPlayer: true,
+        color: playerSuitColor,
+        model: pModel,
+        x: pSpawn.x,
+        y: 0,
+        z: pSpawn.z,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        yaw: Math.atan2(-pSpawn.x, -pSpawn.z),
+        pitch: 0,
+        radius: 0.65,
+        hp: 100,
+        maxHp: 100,
+        stars: 0,
+        maxStarsReached: 0,
+        kills: 0,
+        alive: true,
+        grounded: true,
+        fireCooldown: 0,
+        dashCooldown: 0,
+        dashTimer: 0,
+        walkCycle: 0,
+        recoil: 0
+      };
+      combatants.push(playerEntity);
+
+      // Crear 7 Bots inteligentes
+      for (let i = 1; i < TOTAL_COMBATANTS; i++) {
+        const sp = spawnPoints[i];
+        const col = BOT_COLORS[(i - 1) % BOT_COLORS.length];
+        const bModel = createCharacterModel(col, false);
+        bModel.root.position.set(sp.x, 0, sp.z);
+        combatantsGroup.add(bModel.root);
+
+        combatants.push({
+          id: `bot_${i}`,
+          name: BOT_NAMES[(i - 1) % BOT_NAMES.length],
+          isPlayer: false,
+          color: col,
+          model: bModel,
+          x: sp.x,
+          y: 0,
+          z: sp.z,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          yaw: Math.random() * Math.PI * 2,
+          pitch: 0,
+          radius: 0.65,
+          hp: 100,
+          maxHp: 100,
+          stars: 0,
+          maxStarsReached: 0,
+          kills: 0,
+          alive: true,
+          grounded: true,
+          fireCooldown: 0.5 + Math.random(),
+          dashCooldown: 0,
+          dashTimer: 0,
+          walkCycle: Math.random() * 6,
+          recoil: 0,
+          aiTimer: 0,
+          aiStrafeDir: Math.random() < 0.5 ? 1 : -1,
+          aiTargetPos: { x: 0, z: 0 }
+        });
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. PROYECTILES 3D, PARTÍCULAS Y RAYCASTING DE APUNTADO
+    // -------------------------------------------------------------------------
+    let projectiles = [];
+    let particles = [];
+    const fxGroup = new THREE.Group();
+    scene.add(fxGroup);
+
+    const raycaster = new THREE.Raycaster();
+
+    function getPlayerAimTargetPoint() {
+      // Lanza un rayo desde el centro exacto de la pantalla (donde está la retícula)
+      raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+
+      // Comprobar intersección con enemigos vivos o obstáculos
+      const enemyMeshes = combatants
+        .filter(c => c.alive && !c.isPlayer)
+        .map(c => c.model.torsoGroup);
+      const envMeshes = [floorMesh, ...colliders.map(c => c.mesh)];
+
+      const hits = raycaster.intersectObjects([...enemyMeshes, ...envMeshes], true);
+      if (hits.length > 0 && hits[0].distance > 3.2) {
+        return {
+          point: hits[0].point,
+          onEnemy: enemyMeshes.some(em => {
+            let obj = hits[0].object;
+            while (obj) {
+              if (obj === em) return true;
+              obj = obj.parent;
+            }
+            return false;
+          })
+        };
+      }
+
+      // Punto lejano en dirección de la cámara
+      const farPt = new THREE.Vector3();
+      raycaster.ray.at(120, farPt);
+      return { point: farPt, onEnemy: false };
+    }
+
+    function fireProjectile(shooter, targetPoint) {
+      if (shooter.fireCooldown > 0 || !shooter.alive) return;
+
+      const isHunter = shooter.stars >= 3;
+      shooter.fireCooldown = isHunter ? 0.24 : 0.32;
+      shooter.recoil = 0.25;
+
+      // Posición de salida del cañón en mundo 3D
+      shooter.model.root.updateMatrixWorld(true);
+      const muzzlePos = new THREE.Vector3();
+      shooter.model.muzzleTip.getWorldPosition(muzzlePos);
+
+      const dir = new THREE.Vector3().subVectors(targetPoint, muzzlePos).normalize();
+      const speed = isHunter ? 68 : 54;
+      const mult = getDamageMultiplier(shooter.stars);
+      const baseDamage = 22;
+
+      // Malla del proyectil láser con estela luminosa
+      const projGroup = new THREE.Group();
+      projGroup.position.copy(muzzlePos);
+      projGroup.lookAt(muzzlePos.clone().add(dir));
+
+      const beamColor = isHunter ? (shooter.stars >= 6 ? '#f43f5e' : '#fbbf24') : '#38bdf8';
+      const coreGeo = new THREE.CylinderGeometry(isHunter ? 0.11 : 0.07, isHunter ? 0.11 : 0.07, isHunter ? 2.1 : 1.3, 8);
+      coreGeo.rotateX(Math.PI / 2);
+      const coreMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+      projGroup.add(new THREE.Mesh(coreGeo, coreMat));
+
+      const glowGeo = new THREE.CylinderGeometry(isHunter ? 0.24 : 0.15, isHunter ? 0.24 : 0.15, isHunter ? 2.4 : 1.5, 8);
+      glowGeo.rotateX(Math.PI / 2);
+      const glowMat = new THREE.MeshBasicMaterial({ color: beamColor, transparent: true, opacity: 0.65 });
+      projGroup.add(new THREE.Mesh(glowGeo, glowMat));
+
+      fxGroup.add(projGroup);
+
+      projectiles.push({
+        mesh: projGroup,
+        owner: shooter,
+        pos: muzzlePos.clone(),
+        vel: dir.multiplyScalar(speed),
+        lethal: isHunter,
+        damage: baseDamage * mult,
+        color: beamColor,
+        life: 1.8
+      });
+
+      if (shooter.isPlayer) {
+        sfx.playLaser(shooter.stars);
+        triggerCrosshairRecoil();
+      }
+    }
+
+    function spawnParticles(pos, color, count = 12, speed = 8) {
+      const geo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+      const mat = new THREE.MeshBasicMaterial({ color });
+
+      for (let i = 0; i < count; i++) {
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(pos);
+        fxGroup.add(mesh);
+
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.random() * Math.PI;
+        const spd = (0.4 + Math.random() * 0.8) * speed;
+
+        particles.push({
+          mesh,
+          vx: Math.sin(phi) * Math.cos(theta) * spd,
+          vy: Math.abs(Math.cos(phi)) * spd + 2,
+          vz: Math.sin(phi) * Math.sin(theta) * spd,
+          life: 0.4 + Math.random() * 0.35
+        });
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. FÍSICA DE MOVIMIENTO, COLISIONES 3D Y RECOLECCIÓN DE ESTRELLAS
+    // -------------------------------------------------------------------------
+    function resolveEntityCollisions(entity) {
+      // Límites de la arena
+      const limit = ARENA_HALF - entity.radius - 0.2;
+      entity.x = Math.max(-limit, Math.min(limit, entity.x));
+      entity.z = Math.max(-limit, Math.min(limit, entity.z));
+
+      // Colisión horizontal contra cajas/pilares 3D
+      for (const c of colliders) {
+        // Si el personaje está saltando por encima de una plataforma baja, aterrizar encima
+        if (entity.y >= c.height - 0.15 &&
+            entity.x + entity.radius > c.minX && entity.x - entity.radius < c.maxX &&
+            entity.z + entity.radius > c.minZ && entity.z - entity.radius < c.maxZ) {
+          if (entity.y <= c.height + 0.1 && entity.vy <= 0) {
+            entity.y = c.height;
+            entity.vy = 0;
+            entity.grounded = true;
+          }
+          continue;
+        }
+
+        if (entity.y < c.height - 0.2) {
+          const closestX = Math.max(c.minX, Math.min(entity.x, c.maxX));
+          const closestZ = Math.max(c.minZ, Math.min(entity.z, c.maxZ));
+          const dx = entity.x - closestX;
+          const dz = entity.z - closestZ;
+          const distSq = dx * dx + dz * dz;
+
+          if (distSq < entity.radius * entity.radius) {
+            const dist = Math.sqrt(distSq) || 0.001;
+            const overlap = entity.radius - dist;
+            entity.x += (dx / dist) * overlap;
+            entity.z += (dz / dist) * overlap;
+          }
+        }
+      }
+
+      // Suelo base
+      if (entity.y <= 0) {
+        entity.y = 0;
+        entity.vy = 0;
+        entity.grounded = true;
+      }
+    }
+
+    function collectStar(entity, starObj) {
+      const prevStars = entity.stars;
+      entity.stars += 1;
+      if (entity.stars > entity.maxStarsReached) {
+        entity.maxStarsReached = entity.stars;
+      }
+
+      updateCombatantOrbitStars(entity);
+      spawnParticles(new THREE.Vector3(starObj.x, starObj.y, starObj.z), '#fbbf24', 14, 7);
+
+      if (entity.isPlayer) {
+        sfx.playStarPickup(entity.stars);
+        if (prevStars < 3 && entity.stars >= 3) {
+          sfx.playHunterUnlock();
+          showCenterBanner(
+            '⚡ ¡MODO CAZADOR ACTIVADO! ⚡',
+            'Tienes 3 estrellas: ¡ahora puedes eliminar rivales y robar su botín!'
+          );
+        }
+        updateHUD();
+      } else if (prevStars < 3 && entity.stars >= 3) {
+        addKillFeed(`⭐ ${entity.name} alcanzó 3★ (Modo Cazador)`, '#fbbf24');
+      }
+    }
+
+    function eliminateCombatant(victim, killer) {
+      if (!victim.alive) return;
+      victim.alive = false;
+      victim.hp = 0;
+      victim.model.root.visible = false;
+
+      spawnParticles(new THREE.Vector3(victim.x, victim.y + 1.2, victim.z), victim.color, 32, 12);
+      spawnParticles(new THREE.Vector3(victim.x, victim.y + 1.2, victim.z), '#fbbf24', 20, 10);
+
+      // Soltar todas las estrellas acumuladas + 1 estrella extra de recompensa
+      const dropCount = victim.stars + 1;
+      for (let i = 0; i < dropCount; i++) {
+        const angle = (Math.PI * 2 * i) / dropCount + Math.random() * 0.4;
+        const speed = 4.5 + Math.random() * 4.5;
+        spawnWorldStar(
+          { x: victim.x, z: victim.z },
+          { x: Math.cos(angle) * speed, y: 6 + Math.random() * 3, z: Math.sin(angle) * speed }
+        );
+      }
+
+      if (killer) {
+        killer.kills += 1;
+        addKillFeed(`💥 ${killer.name} (${killer.stars}★) eliminó a ${victim.name}`, killer.isPlayer ? '#22d3ee' : '#f43f5e');
+      }
+
+      if (victim.isPlayer || killer?.isPlayer) {
+        sfx.playElimination();
+      }
+
+      updateHUD();
+      checkMatchEnd();
+    }
+
+    function checkMatchEnd() {
+      const aliveList = combatants.filter(c => c.alive);
+      if (!playerEntity.alive) {
+        const rank = aliveList.length + 1;
+        finishMatch(false, rank);
+      } else if (aliveList.length === 1 && aliveList[0].isPlayer) {
+        finishMatch(true, 1);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. INTELIGENCIA ARTIFICIAL DE BOTS (EXPLORACIÓN Y CAZA)
+    // -------------------------------------------------------------------------
+    function updateBotAI(bot, dt) {
+      if (!bot.alive) return;
+
+      bot.aiTimer -= dt;
+      const isHunter = bot.stars >= 3;
+
+      let desiredMoveX = 0;
+      let desiredMoveZ = 0;
+      let aimTarget = null;
+
+      if (!isHunter) {
+        // MODO EXPLORACIÓN: Buscar la estrella más cercana en el mapa
+        let nearestStar = null;
+        let minDist = Infinity;
+        for (const s of worldStars) {
+          const d = Math.hypot(s.x - bot.x, s.z - bot.z);
+          if (d < minDist) {
+            minDist = d;
+            nearestStar = s;
+          }
+        }
+
+        if (nearestStar) {
+          const dx = nearestStar.x - bot.x;
+          const dz = nearestStar.z - bot.z;
+          const len = Math.hypot(dx, dz) || 1;
+          desiredMoveX = dx / len;
+          desiredMoveZ = dz / len;
+          bot.yaw = Math.atan2(-desiredMoveX, -desiredMoveZ);
+        }
+      } else {
+        // MODO CAZADOR: Buscar rival cercano o estrella muy próxima
+        let nearestEnemy = null;
+        let enemyDist = Infinity;
+        for (const other of combatants) {
+          if (!other.alive || other === bot) continue;
+          const d = Math.hypot(other.x - bot.x, other.z - bot.z);
+          if (d < enemyDist) {
+            enemyDist = d;
+            nearestEnemy = other;
+          }
+        }
+
+        // Si hay una estrella muy cerca (< 10u), desviarse a recogerla
+        let closeStar = null;
+        for (const s of worldStars) {
+          if (Math.hypot(s.x - bot.x, s.z - bot.z) < 9) {
+            closeStar = s;
+            break;
+          }
+        }
+
+        if (closeStar) {
+          const dx = closeStar.x - bot.x;
+          const dz = closeStar.z - bot.z;
+          const len = Math.hypot(dx, dz) || 1;
+          desiredMoveX = dx / len;
+          desiredMoveZ = dz / len;
+        } else if (nearestEnemy) {
+          const dx = nearestEnemy.x - bot.x;
+          const dz = nearestEnemy.z - bot.z;
+          const dist = Math.hypot(dx, dz) || 1;
+
+          if (bot.aiTimer <= 0) {
+            bot.aiStrafeDir *= -1;
+            bot.aiTimer = 1.2 + Math.random() * 1.6;
+          }
+
+          // Mantener distancia táctica de combate y desplazarse lateralmente
+          const radial = dist > 24 ? 0.85 : dist < 13 ? -0.6 : 0.1;
+          const perpX = -dz / dist;
+          const perpZ = dx / dist;
+          desiredMoveX = (dx / dist) * radial + perpX * bot.aiStrafeDir * 0.75;
+          desiredMoveZ = (dz / dist) * radial + perpZ * bot.aiStrafeDir * 0.75;
+
+          bot.yaw = Math.atan2(-dx, -dz);
+          if (dist < 52) {
+            aimTarget = new THREE.Vector3(
+              nearestEnemy.x + (Math.random() - 0.5) * 1.1,
+              nearestEnemy.y + 1.25,
+              nearestEnemy.z + (Math.random() - 0.5) * 1.1
+            );
+          }
+        }
+      }
+
+      // Evasión básica de muros frontales + salto si está bloqueado
+      const probeX = bot.x + desiredMoveX * 2.2;
+      const probeZ = bot.z + desiredMoveZ * 2.2;
+      if (!isPositionFree(probeX, probeZ, 0.8)) {
+        const tempX = desiredMoveX;
+        desiredMoveX = -desiredMoveZ * bot.aiStrafeDir;
+        desiredMoveZ = tempX * bot.aiStrafeDir;
+        if (bot.grounded && Math.random() < 0.08) {
+          bot.vy = 11.5;
+          bot.grounded = false;
+        }
+      }
+
+      const moveLen = Math.hypot(desiredMoveX, desiredMoveZ);
+      const speed = isHunter ? 10.6 : 11.4;
+      if (moveLen > 0.05) {
+        bot.vx = (desiredMoveX / moveLen) * speed;
+        bot.vz = (desiredMoveZ / moveLen) * speed;
+      } else {
+        bot.vx *= 0.8;
+        bot.vz *= 0.8;
+      }
+
+      if (aimTarget && bot.fireCooldown <= 0) {
+        fireProjectile(bot, aimTarget);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. CONTROLES DE ENTRADA (TECLADO, RATÓN POINTER LOCK Y TÁCTIL)
+    // -------------------------------------------------------------------------
+    const input = {
+      keys: {},
+      mouseDown: false,
+      ads: false,
+      isDraggingLook: false,
+      lastTouchX: 0,
+      lastTouchY: 0,
+      touchMove: { active: false, dx: 0, dy: 0 }
+    };
+
+    // Soporte para modo horizontal / apaisado (Screen Orientation API + fallback)
+    async function requestLandscapeMode() {
+      sfx.tone(520, 760, 0.1, 'sine', 0.12);
+      try {
+        if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+          await document.documentElement.requestFullscreen().catch(() => {});
+        }
+        if (screen.orientation && screen.orientation.lock) {
+          await screen.orientation.lock('landscape').catch(() => {});
+        }
+      } catch (e) {}
+      handleResize();
+      showCenterBanner(
+        '↻ MODO HORIZONTAL ACTIVO',
+        'Si tu dispositivo bloquea la rotación automática, gira el teléfono de lado'
+      );
+    }
+      }
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (gameState === 'PLAYING' || gameState === 'PAUSED') {
+          togglePause();
+        }
+      }
+    });
+
+    window.addEventListener('keyup', e => {
+      input.keys[e.code] = false;
+    });
+
+    // Pointer Lock para rotación orbital precisa en tercera persona
+    canvas.addEventListener('mousedown', e => {
+      if (gameState !== 'PLAYING') return;
+
+      if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+        try { canvas.requestPointerLock(); } catch (err) {}
+      }
+
+      if (e.button === 0) {
+        input.mouseDown = true;
+        input.isDraggingLook = true;
+      } else if (e.button === 2) {
+        input.ads = true;
+        updateADSState();
+      }
+    });
+
+    window.addEventListener('mouseup', e => {
+      if (e.button === 0) {
+        input.mouseDown = false;
+        input.isDraggingLook = false;
+      } else if (e.button === 2) {
+        input.ads = false;
+        updateADSState();
+      }
+    });
+
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+    window.addEventListener('mousemove', e => {
+      if (gameState !== 'PLAYING' || !playerEntity) return;
+      if (document.pointerLockElement === canvas || input.isDraggingLook) {
+        const sens = input.ads ? 0.0014 : 0.0024;
+        playerEntity.yaw -= e.movementX * sens;
+        playerEntity.pitch = Math.max(-0.55, Math.min(0.65, playerEntity.pitch - e.movementY * sens));
+      }
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      const locked = document.pointerLockElement === canvas;
+      const hint = document.getElementById('pointerLockHint');
+      if (gameState === 'PLAYING' && !locked) {
+        hint.classList.remove('hidden');
+      } else {
+        hint.classList.add('hidden');
+      }
+    });
+
+    function triggerPlayerJump() {
+      if (!playerEntity || !playerEntity.alive || !playerEntity.grounded) return;
+      playerEntity.vy = 12.2;
+      playerEntity.grounded = false;
+      sfx.playJump();
+    }
+
+    function triggerPlayerDash() {
+      if (!playerEntity || !playerEntity.alive || playerEntity.dashCooldown > 0) return;
+      playerEntity.dashCooldown = 2.6;
+      playerEntity.dashTimer = 0.22;
+      sfx.playDash();
+      spawnParticles(new THREE.Vector3(playerEntity.x, playerEntity.y + 0.9, playerEntity.z), playerEntity.color, 14, 8);
+    }
+
+    function updateADSState() {
+      const overlay = document.getElementById('adsOverlay');
+      if (input.ads && gameState === 'PLAYING') {
+        overlay.classList.remove('hidden');
+      } else {
+        overlay.classList.add('hidden');
+      }
+    }
+
+    // Controles táctiles para dispositivos móviles
+    (function setupMobileControls() {
+      const zone = document.getElementById('touchMoveZone');
+      const knob = document.getElementById('touchMoveKnob');
+      const maxR = 36;
+
+      const handleMove = (cx, cy) => {
+        const rect = zone.getBoundingClientRect();
+        let dx = cx - (rect.left + rect.width / 2);
+        let dy = cy - (rect.top + rect.height / 2);
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxR) {
+          dx = (dx / dist) * maxR;
+          dy = (dy / dist) * maxR;
+        }
+        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+        input.touchMove.active = true;
+        input.touchMove.dx = dx / maxR;
+        input.touchMove.dy = dy / maxR;
+      };
+
+      zone.addEventListener('touchstart', e => {
+        e.preventDefault();
+        handleMove(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+      }, { passive: false });
+
+      zone.addEventListener('touchmove', e => {
+        e.preventDefault();
+        handleMove(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+      }, { passive: false });
+
+      const resetMove = () => {
+        knob.style.transform = 'translate(0, 0)';
+        input.touchMove.active = false;
+        input.touchMove.dx = 0;
+        input.touchMove.dy = 0;
+      };
+      zone.addEventListener('touchend', resetMove);
+      zone.addEventListener('touchcancel', resetMove);
+
+      // Área derecha de giro de cámara
+      const lookZone = document.getElementById('touchLookZone');
+      let lookTouchId = null;
+      lookZone.addEventListener('touchstart', e => {
+        const t = e.changedTouches[0];
+        lookTouchId = t.identifier;
+        input.lastTouchX = t.clientX;
+        input.lastTouchY = t.clientY;
+      }, { passive: true });
+
+      lookZone.addEventListener('touchmove', e => {
+        if (!playerEntity || gameState !== 'PLAYING') return;
+        for (const t of e.changedTouches) {
+          if (t.identifier === lookTouchId) {
+            const dx = t.clientX - input.lastTouchX;
+            const dy = t.clientY - input.lastTouchY;
+            input.lastTouchX = t.clientX;
+            input.lastTouchY = t.clientY;
+            playerEntity.yaw -= dx * 0.0055;
+            playerEntity.pitch = Math.max(-0.55, Math.min(0.65, playerEntity.pitch - dy * 0.0045));
+          }
+        }
+      }, { passive: true });
+
+      const btnFire = document.getElementById('btnMobileFire');
+      btnFire.addEventListener('touchstart', e => { e.preventDefault(); input.mouseDown = true; }, { passive: false });
+      btnFire.addEventListener('touchend', () => { input.mouseDown = false; });
+
+      document.getElementById('btnMobileJump').addEventListener('touchstart', e => { e.preventDefault(); triggerPlayerJump(); }, { passive: false });
+      document.getElementById('btnMobileDash').addEventListener('touchstart', e => { e.preventDefault(); triggerPlayerDash(); }, { passive: false });
+      document.getElementById('btnMobileZoom').addEventListener('touchstart', e => {
+        e.preventDefault();
+        input.ads = !input.ads;
+        updateADSState();
+      }, { passive: false });
+    })();
+
+    // -------------------------------------------------------------------------
+    // 11. BUCLE PRINCIPAL DE ACTUALIZACIÓN (UPDATE)
+    // -------------------------------------------------------------------------
+    let crosshairRecoil = 0;
+    function triggerCrosshairRecoil() {
+      crosshairRecoil = 10;
+    }
+
+    function updateSimulation(dt) {
+      if (gameState !== 'PLAYING') return;
+
+      // Mantener población mínima de estrellas en el mapa
+      if (worldStars.length < TARGET_WORLD_STARS && Math.random() < dt * 2.2) {
+        spawnWorldStar();
+      }
+
+      // Actualizar controles y movimiento del jugador
+      if (playerEntity && playerEntity.alive) {
+        // Giro alternativo con teclas Q / E
+        if (input.keys['KeyQ']) playerEntity.yaw += 2.2 * dt;
+        if (input.keys['KeyE']) playerEntity.yaw -= 2.2 * dt;
+
+        let forwardInput = 0;
+        let rightInput = 0;
+        if (input.keys['KeyW'] || input.keys['ArrowUp']) forwardInput += 1;
+        if (input.keys['KeyS'] || input.keys['ArrowDown']) forwardInput -= 1;
+        if (input.keys['KeyD'] || input.keys['ArrowRight']) rightInput += 1;
+        if (input.keys['KeyA'] || input.keys['ArrowLeft']) rightInput -= 1;
+
+        if (input.touchMove.active) {
+          forwardInput = -input.touchMove.dy;
+          rightInput = input.touchMove.dx;
+        }
+
+        const sinY = Math.sin(playerEntity.yaw);
+        const cosY = Math.cos(playerEntity.yaw);
+        // Dirección hacia adelante (-Z rotado por yaw)
+        const fwdX = -sinY;
+        const fwdZ = -cosY;
+        const rgtX = cosY;
+        const rgtZ = -sinY;
+
+        let moveX = fwdX * forwardInput + rgtX * rightInput;
+        let moveZ = fwdZ * forwardInput + rgtZ * rightInput;
+        const moveLen = Math.hypot(moveX, moveZ);
+
+        const baseSpeed = input.ads ? 8.2 : 12.2;
+        const speed = playerEntity.dashTimer > 0 ? 28.0 : baseSpeed;
+
+        if (playerEntity.dashTimer > 0) {
+          // Impulso hacia adelante si no hay dirección pulsada
+          if (moveLen < 0.1) {
+            moveX = fwdX;
+            moveZ = fwdZ;
+          }
+          const dLen = Math.hypot(moveX, moveZ) || 1;
+          playerEntity.vx = (moveX / dLen) * speed;
+          playerEntity.vz = (moveZ / dLen) * speed;
+        } else if (moveLen > 0.05) {
+          playerEntity.vx = (moveX / moveLen) * speed;
+          playerEntity.vz = (moveZ / moveLen) * speed;
+        } else {
+          playerEntity.vx *= 0.78;
+          playerEntity.vz *= 0.78;
+        }
+      }
+
+      // Actualizar física y animaciones de todos los combatientes
+      for (const c of combatants) {
+        if (!c.alive) continue;
+
+        if (!c.isPlayer) {
+          updateBotAI(c, dt);
+        }
+
+        if (c.fireCooldown > 0) c.fireCooldown -= dt;
+        if (c.dashCooldown > 0) c.dashCooldown -= dt;
+        if (c.dashTimer > 0) c.dashTimer -= dt;
+        if (c.recoil > 0) c.recoil = Math.max(0, c.recoil - dt * 1.8);
+
+        // Gravedad y desplazamiento
+        c.vy -= 28.0 * dt;
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        c.z += c.vz * dt;
+        c.grounded = false;
+
+        resolveEntityCollisions(c);
+
+        // Actualizar transformación y animación 3D del personaje
+        c.model.root.position.set(c.x, c.y, c.z);
+        c.model.root.rotation.y = c.yaw;
+
+        const horizSpeed = Math.hypot(c.vx, c.vz);
+        if (horizSpeed > 0.8 && c.grounded) {
+          c.walkCycle += dt * horizSpeed * 1.15;
+          c.model.leftLeg.rotation.x = Math.sin(c.walkCycle) * 0.65;
+          c.model.rightLeg.rotation.x = -Math.sin(c.walkCycle) * 0.65;
+          c.model.torsoGroup.position.y = 1.32 + Math.abs(Math.cos(c.walkCycle)) * 0.06;
+        } else {
+          c.model.leftLeg.rotation.x *= 0.8;
+          c.model.rightLeg.rotation.x *= 0.8;
+          c.model.torsoGroup.position.y = 1.32;
+        }
+
+        // Inclinación del arma y retroceso
+        c.model.weaponPivot.rotation.x = c.pitch;
+        c.model.weaponPivot.position.z = -0.1 + c.recoil * 0.35;
+
+        // Órbita de estrellas recolectadas alrededor del personaje
+        c.model.orbitGroup.rotation.y += dt * (1.8 + c.stars * 0.22);
+        const starCount = c.model.orbitGroup.children.length;
+        for (let sIdx = 0; sIdx < starCount; sIdx++) {
+          const child = c.model.orbitGroup.children[sIdx];
+          const a = (Math.PI * 2 * sIdx) / starCount;
+          const r = 1.15;
+          child.position.set(Math.cos(a) * r, Math.sin(a * 2 + c.model.orbitGroup.rotation.y) * 0.18, Math.sin(a) * r);
+          child.rotation.y += dt * 3;
+        }
+
+        // Orientar barra de vida de bots hacia la cámara
+        if (c.model.hpSprite) {
+          c.model.hpSprite.bg.lookAt(camera.position);
+          const ratio = Math.max(0.01, c.hp / c.maxHp);
+          c.model.hpSprite.fill.scale.x = ratio;
+          c.model.hpSprite.fill.position.x = -(1 - ratio) * 0.66;
+        }
+
+        // Recoger estrellas del suelo cercanas
+        for (let i = worldStars.length - 1; i >= 0; i--) {
+          const s = worldStars[i];
+          if (s.pickupDelay > 0) continue;
+          const dist = Math.hypot(c.x - s.x, c.z - s.z);
+          if (dist < 1.85 && Math.abs(c.y - s.y) < 2.2) {
+            starsGroup.remove(s.mesh);
+            worldStars.splice(i, 1);
+            collectStar(c, s);
+          }
+        }
+      }
+
+      // Actualizar cámara en tercera persona sobre el hombro del jugador
+      if (playerEntity) {
+        const targetFov = input.ads ? 40 : 62;
+        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
+        camera.updateProjectionMatrix();
+
+        const camDist = input.ads ? 3.2 : 6.4;
+        // Encuadre sobre el hombro ligeramente a la izquierda del centro para despejar la mira
+        const shoulderOffset = input.ads ? 0.95 : 1.35;
+        const camHeight = input.ads ? 2.15 : 2.65;
+
+        const sinY = Math.sin(playerEntity.yaw);
+        const cosY = Math.cos(playerEntity.yaw);
+
+        const desiredCamX = playerEntity.x + sinY * camDist + cosY * shoulderOffset;
+        const desiredCamZ = playerEntity.z + cosY * camDist - sinY * shoulderOffset;
+        const desiredCamY = playerEntity.y + camHeight - Math.sin(playerEntity.pitch) * 2.2;
+
+        camera.position.x += (desiredCamX - camera.position.x) * Math.min(1, dt * 16);
+        camera.position.y += (desiredCamY - camera.position.y) * Math.min(1, dt * 16);
+        camera.position.z += (desiredCamZ - camera.position.z) * Math.min(1, dt * 16);
+
+        const lookDist = 35;
+        const lookAtPoint = new THREE.Vector3(
+          playerEntity.x - sinY * Math.cos(playerEntity.pitch) * lookDist + cosY * shoulderOffset * 0.4,
+          playerEntity.y + 1.85 + Math.sin(playerEntity.pitch) * lookDist,
+          playerEntity.z - cosY * Math.cos(playerEntity.pitch) * lookDist - sinY * shoulderOffset * 0.4
+        );
+        camera.lookAt(lookAtPoint);
+
+        // Raycasting para la retícula y disparo del jugador
+        const aimInfo = getPlayerAimTargetPoint();
+        updateCrosshairUI(aimInfo.onEnemy);
+
+        if (input.mouseDown && playerEntity.alive) {
+          fireProjectile(playerEntity, aimInfo.point);
+        }
+      }
+
+      // Animar estrellas en el suelo
+      for (const s of worldStars) {
+        s.phase += dt * 3.2;
+        if (s.pickupDelay > 0) s.pickupDelay -= dt;
+
+        // Física si la estrella salió despedida al eliminar un jugador
+        if (Math.abs(s.vx) > 0.05 || Math.abs(s.vz) > 0.05 || s.y > 1.35) {
+          s.vy -= 22 * dt;
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.z += s.vz * dt;
+          s.vx *= 0.94;
+          s.vz *= 0.94;
+
+          s.x = Math.max(-ARENA_HALF + 2, Math.min(ARENA_HALF - 2, s.x));
+          s.z = Math.max(-ARENA_HALF + 2, Math.min(ARENA_HALF - 2, s.z));
+
+          if (s.y <= 1.35) {
+            s.y = 1.35;
+            s.vy = 0;
+          }
+        }
+
+        s.mesh.position.set(s.x, s.y + Math.sin(s.phase) * 0.22, s.z);
+        s.starVisual.rotation.y += dt * 2.4;
+      }
+
+      // Actualizar proyectiles 3D
+      for (let i = projectiles.length - 1; i >= 0; i--) {
+        const p = projectiles[i];
+        p.life -= dt;
+        const step = p.vel.clone().multiplyScalar(dt);
+        p.pos.add(step);
+        p.mesh.position.copy(p.pos);
+
+        if (p.life <= 0 || Math.abs(p.pos.x) > ARENA_HALF || Math.abs(p.pos.z) > ARENA_HALF || p.pos.y < 0) {
+          fxGroup.remove(p.mesh);
+          projectiles.splice(i, 1);
+          continue;
+        }
+
+        // Colisión con obstáculos 3D
+        let hitWall = false;
+        for (const c of colliders) {
+          if (p.pos.x > c.minX && p.pos.x < c.maxX &&
+              p.pos.z > c.minZ && p.pos.z < c.maxZ &&
+              p.pos.y < c.height) {
+            hitWall = true;
+            break;
+          }
+        }
+        if (hitWall) {
+          spawnParticles(p.pos, p.color, 6, 5);
+          fxGroup.remove(p.mesh);
+          projectiles.splice(i, 1);
+          continue;
+        }
+
+        // Colisión con combatientes
+        let hitTarget = false;
+        for (const target of combatants) {
+          if (!target.alive || target === p.owner) continue;
+          const dx = p.pos.x - target.x;
+          const dz = p.pos.z - target.z;
+          const dy = p.pos.y - (target.y + 1.15);
+
+          if (Math.hypot(dx, dz) < target.radius + 0.35 && Math.abs(dy) < 1.25) {
+            hitTarget = true;
+            spawnParticles(p.pos, p.color, p.lethal ? 12 : 6, p.lethal ? 8 : 4);
+
+            // Empuje leve incluso si tiene < 3 estrellas
+            const pushDir = p.vel.clone().setY(0).normalize();
+            target.vx += pushDir.x * (p.lethal ? 6 : 8);
+            target.vz += pushDir.z * (p.lethal ? 6 : 8);
+
+            if (p.owner.isPlayer) {
+              sfx.playHit(p.lethal);
+            }
+
+            if (p.lethal) {
+              target.hp -= p.damage;
+              if (target.isPlayer) updateHUD();
+
+              if (target.hp <= 0) {
+                eliminateCombatant(target, p.owner);
+              }
+            }
+            break;
+          }
+        }
+
+        if (hitTarget) {
+          fxGroup.remove(p.mesh);
+          projectiles.splice(i, 1);
+        }
+      }
+
+      // Actualizar partículas 3D
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        pt.life -= dt;
+        pt.vy -= 18 * dt;
+        pt.mesh.position.x += pt.vx * dt;
+        pt.mesh.position.y += pt.vy * dt;
+        pt.mesh.position.z += pt.vz * dt;
+        pt.mesh.scale.setScalar(Math.max(0.01, pt.life * 1.6));
+
+        if (pt.life <= 0) {
+          fxGroup.remove(pt.mesh);
+          particles.splice(i, 1);
+        }
+      }
+
+      // Actualizar barra de Dash y Radar
+      if (playerEntity) {
+        const dashRatio = 1 - Math.max(0, playerEntity.dashCooldown / 2.6);
+        document.getElementById('hudDashBar').style.width = `${dashRatio * 100}%`;
+        document.getElementById('hudDashText').textContent = dashRatio >= 1 ? 'LISTO' : `${playerEntity.dashCooldown.toFixed(1)}s`;
+      }
+
+      drawRadar();
+    }
+
+    // -------------------------------------------------------------------------
+    // 12. HUD, RETÍCULA DINÁMICA Y RADAR CIRCULAR 2D
+    // -------------------------------------------------------------------------
+    function updateCrosshairUI(onEnemy) {
+      const ch = document.getElementById('crosshair');
+      const isHunter = playerEntity && playerEntity.stars >= 3;
+
+      ch.classList.toggle('hunter', isHunter);
+      ch.classList.toggle('target-enemy', onEnemy);
+
+      document.getElementById('chLockTag').classList.toggle('hidden', isHunter);
+
+      crosshairRecoil = Math.max(0, crosshairRecoil - 0.8);
+      const spread = (input.ads ? 4 : 8) + crosshairRecoil;
+
+      document.getElementById('chTop').style.top = `${-spread - 10}px`;
+      document.getElementById('chBottom').style.top = `${spread}px`;
+      document.getElementById('chLeft').style.left = `${-spread - 10}px`;
+      document.getElementById('chRight').style.left = `${spread}px`;
+    }
+
+    function updateHUD() {
+      if (!playerEntity) return;
+
+      const aliveCount = combatants.filter(c => c.alive).length;
+      document.getElementById('hudAlive').textContent = `${aliveCount}/${TOTAL_COMBATANTS}`;
+      document.getElementById('hudKills').textContent = playerEntity.kills;
+
+      const hpPct = Math.max(0, (playerEntity.hp / playerEntity.maxHp) * 100);
+      document.getElementById('hudHpBar').style.width = `${hpPct}%`;
+      document.getElementById('hudHpText').textContent = `${Math.ceil(playerEntity.hp)}`;
+
+      const stars = playerEntity.stars;
+      document.getElementById('hudStarCount').textContent = stars;
+
+      const mult = getDamageMultiplier(stars);
+      const multBadge = document.getElementById('hudDamageMult');
+      const card = document.getElementById('starStatusCard');
+      const lockBanner = document.getElementById('hunterLockBanner');
+
+      if (stars < 3) {
+        multBadge.textContent = '0.0x DAÑO';
+        multBadge.className = 'text-xs sm:text-sm font-display font-bold px-2 py-0.5 rounded-md bg-slate-800 text-cyan-300 border border-cyan-500/40';
+        card.classList.remove('gold-glow', 'animate-hunter');
+        lockBanner.className = 'mt-1.5 px-2.5 py-1.5 rounded-xl bg-cyan-950/80 border border-cyan-500/40 flex items-center justify-between text-xs';
+        lockBanner.innerHTML = `
+          <span class="font-bold text-cyan-300 flex items-center gap-1.5"><span>🔒</span> RECOLECTA 3 ESTRELLAS PARA ATACAR</span>
+          <span class="font-display font-black text-cyan-200">${stars}/3</span>
+        `;
+      } else {
+        multBadge.textContent = `${mult.toFixed(2)}x DAÑO`;
+        multBadge.className = 'text-xs sm:text-sm font-display font-black px-2 py-0.5 rounded-md bg-amber-500/25 text-amber-300 border border-amber-400';
+        card.classList.add('gold-glow');
+        lockBanner.className = 'mt-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/60 flex items-center justify-between text-xs';
+        lockBanner.innerHTML = `
+          <span class="font-display font-bold text-amber-300 flex items-center gap-1.5"><span>⚔️</span> MODO CAZADOR ACTIVO</span>
+          <span class="font-bold text-amber-200">+35% / ★</span>
+        `;
+      }
+    }
+
+    function showCenterBanner(title, subtitle) {
+      const b = document.getElementById('centerBanner');
+      document.getElementById('centerBannerTitle').textContent = title;
+      document.getElementById('centerBannerSub').textContent = subtitle;
+      b.classList.remove('hidden');
+      clearTimeout(b._timer);
+      b._timer = setTimeout(() => b.classList.add('hidden'), 3200);
+    }
+
+    function addKillFeed(text, color = '#f8fafc') {
+      const feed = document.getElementById('killFeed');
+      const item = document.createElement('div');
+      item.className = 'px-2.5 py-1 rounded-lg bg-slate-950/85 border border-slate-700/80 text-xs font-bold shadow-md transition-opacity duration-300';
+      item.style.color = color;
+      item.textContent = text;
+      feed.prepend(item);
+
+      while (feed.children.length > 4) {
+        feed.removeChild(feed.lastChild);
+      }
+      setTimeout(() => {
+        item.style.opacity = '0';
+        setTimeout(() => item.remove(), 300);
+      }, 4500);
+    }
+
+    const radarCanvas = document.getElementById('radarCanvas');
+    const radarCtx = radarCanvas.getContext('2d');
+
+    function drawRadar() {
+      if (!playerEntity) return;
+      const w = radarCanvas.width;
+      const h = radarCanvas.height;
+      const cx = w / 2;
+      const cy = h / 2;
+      const radius = cx - 6;
+      const radarRange = 65; // Unidades 3D cubiertas por el radar
+
+      radarCtx.clearRect(0, 0, w, h);
+
+      // Fondo y anillos del radar
+      radarCtx.fillStyle = 'rgba(6, 12, 26, 0.9)';
+      radarCtx.beginPath();
+      radarCtx.arc(cx, cy, radius, 0, Math.PI * 2);
+      radarCtx.fill();
+
+      radarCtx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+      radarCtx.lineWidth = 1;
+      [0.33, 0.66, 1].forEach(r => {
+        radarCtx.beginPath();
+        radarCtx.arc(cx, cy, radius * r, 0, Math.PI * 2);
+        radarCtx.stroke();
+      });
+
+      // Rotación relativa al ángulo de visión del jugador
+      const cosY = Math.cos(playerEntity.yaw);
+      const sinY = Math.sin(playerEntity.yaw);
+
+      const toRadarCoords = (wx, wz) => {
+        const dx = wx - playerEntity.x;
+        const dz = wz - playerEntity.z;
+        // Rotar para que "arriba" en el radar sea hacia donde mira el jugador
+        const rx = dx * cosY - dz * sinY;
+        const rz = dx * sinY + dz * cosY;
+        const dist = Math.hypot(rx, rz);
+        const clamped = Math.min(radarRange, dist);
+        const scale = dist > 0 ? (clamped / radarRange) * (radius - 6) / dist : 0;
+        return { x: cx + rx * scale, y: cy + rz * scale };
+      };
+
+      // Dibujar estrellas cercanas (puntos dorados)
+      radarCtx.fillStyle = '#fbbf24';
+      for (const s of worldStars) {
+        const pt = toRadarCoords(s.x, s.z);
+        radarCtx.beginPath();
+        radarCtx.arc(pt.x, pt.y, 2.3, 0, Math.PI * 2);
+        radarCtx.fill();
+      }
+
+      // Dibujar enemigos (rojo peligroso si >= 3★, cian/blanco si < 3★)
+      for (const c of combatants) {
+        if (!c.alive || c.isPlayer) continue;
+        const pt = toRadarCoords(c.x, c.z);
+        const dangerous = c.stars >= 3;
+        radarCtx.fillStyle = dangerous ? '#f43f5e' : '#38bdf8';
+        radarCtx.beginPath();
+        radarCtx.arc(pt.x, pt.y, dangerous ? 4 : 3, 0, Math.PI * 2);
+        radarCtx.fill();
+      }
+
+      // Jugador en el centro
+      radarCtx.fillStyle = '#ffffff';
+      radarCtx.beginPath();
+      radarCtx.moveTo(cx, cy - 5);
+      radarCtx.lineTo(cx - 4, cy + 4);
+      radarCtx.lineTo(cx + 4, cy + 4);
+      radarCtx.closePath();
+      radarCtx.fill();
+    }
+
+    // -------------------------------------------------------------------------
+    // 13. GESTIÓN DE ESTADOS DE PARTIDA Y EVENTOS DE INTERFAZ
+    // -------------------------------------------------------------------------
+    function startMatch() {
+      sfx.init();
+
+      // Limpiar entidades previas
+      worldStars.forEach(s => starsGroup.remove(s.mesh));
+      worldStars = [];
+      projectiles.forEach(p => fxGroup.remove(p.mesh));
+      projectiles = [];
+      particles.forEach(pt => fxGroup.remove(pt.mesh));
+      particles = [];
+      document.getElementById('killFeed').innerHTML = '';
+
+      buildArenaMap();
+      spawnCombatants();
+
+      for (let i = 0; i < TARGET_WORLD_STARS; i++) {
+        spawnWorldStar();
+      }
+
+      document.getElementById('startScreen').classList.add('hidden');
+      document.getElementById('pauseScreen').classList.add('hidden');
+      document.getElementById('endScreen').classList.add('hidden');
+      document.getElementById('hud').classList.remove('hidden');
+      document.getElementById('crosshair').classList.remove('hidden');
+      document.getElementById('mobileControls').classList.remove('hidden');
+      document.body.classList.add('playing-match');
+
+      input.ads = false;
+      input.mouseDown = false;
+      updateADSState();
+      updateHUD();
+
+      gameState = 'PLAYING';
+      lastTime = performance.now();
+
+      if (canvas.requestPointerLock) {
+        try { canvas.requestPointerLock(); } catch (e) {}
+      }
+    }
+
+    function togglePause() {
+      if (gameState === 'PLAYING') {
+        gameState = 'PAUSED';
+        input.mouseDown = false;
+        input.ads = false;
+        updateADSState();
+        if (document.pointerLockElement === canvas && document.exitPointerLock) {
+          try { document.exitPointerLock(); } catch (e) {}
+        }
+        document.getElementById('pauseScreen').classList.remove('hidden');
+      } else if (gameState === 'PAUSED') {
+        gameState = 'PLAYING';
+        lastTime = performance.now();
+        document.getElementById('pauseScreen').classList.add('hidden');
+        if (canvas.requestPointerLock) {
+          try { canvas.requestPointerLock(); } catch (e) {}
+        }
+      }
+    }
+
+    function returnToMenu() {
+      gameState = 'MENU';
+      input.mouseDown = false;
+      input.ads = false;
+      updateADSState();
+      document.body.classList.remove('playing-match');
+      if (document.pointerLockElement === canvas && document.exitPointerLock) {
+        try { document.exitPointerLock(); } catch (e) {}
+      }
+      document.getElementById('hud').classList.add('hidden');
+      document.getElementById('crosshair').classList.add('hidden');
+      document.getElementById('mobileControls').classList.add('hidden');
+      document.getElementById('pauseScreen').classList.add('hidden');
+      document.getElementById('endScreen').classList.add('hidden');
+      document.getElementById('startScreen').classList.remove('hidden');
+      updateMenuStats();
+    }
+
+    function finishMatch(won, rank) {
+      if (gameState === 'ENDED') return;
+      gameState = 'ENDED';
+      input.mouseDown = false;
+      input.ads = false;
+      updateADSState();
+      document.body.classList.remove('playing-match');
+      }
+
+      saveStats(won, playerEntity.maxStarsReached);
+
+      if (won) sfx.playVictory();
+      else sfx.playDefeat();
+
+      const badge = document.getElementById('endBadge');
+      const title = document.getElementById('endTitle');
+      const sub = document.getElementById('endSubtitle');
+
+      if (won) {
+        badge.textContent = '🏆 CAMPEÓN DE LA ARENA';
+        badge.className = 'inline-block px-3.5 py-1 rounded-full bg-amber-500/20 border border-amber-400 text-amber-300 text-xs font-bold uppercase tracking-widest mb-2';
+        title.textContent = '¡ÚLTIMO EN PIE!';
+        title.className = 'font-display font-black text-3xl sm:text-5xl text-amber-400 tracking-wide mb-1';
+        sub.textContent = 'Has eliminado a todos los combatientes y dominado el poder estelar.';
+      } else {
+        badge.textContent = '⚠️ TRAJE DESCONECTADO';
+        badge.className = 'inline-block px-3.5 py-1 rounded-full bg-rose-500/20 border border-rose-400 text-rose-300 text-xs font-bold uppercase tracking-widest mb-2';
+        title.textContent = 'ELIMINADO';
+        title.className = 'font-display font-black text-3xl sm:text-5xl text-rose-400 tracking-wide mb-1';
+        sub.textContent = 'Reúne 3 estrellas rápidamente y usa coberturas para sobrevivir hasta el final.';
+      }
+
+      document.getElementById('statRank').textContent = `#${rank}`;
+      document.getElementById('statKills').textContent = playerEntity.kills;
+      document.getElementById('statStars').textContent = `${playerEntity.maxStarsReached} ★`;
+
+      document.getElementById('hud').classList.add('hidden');
+      document.getElementById('crosshair').classList.add('hidden');
+      document.getElementById('mobileControls').classList.add('hidden');
+      document.getElementById('endScreen').classList.remove('hidden');
+    }
+
+    // Selector de color de armadura en el menú
+    document.querySelectorAll('#colorPicker button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        playerSuitColor = btn.dataset.color;
+        document.querySelectorAll('#colorPicker button').forEach(b => {
+          b.classList.remove('ring-2', 'ring-white', 'scale-110');
+          b.classList.add('opacity-75');
+        });
+        btn.classList.add('ring-2', 'ring-white', 'scale-110');
+        btn.classList.remove('opacity-75');
+        sfx.tone(540, 720, 0.08, 'sine', 0.1);
+      });
+    });
+
+    // Botones de navegación
+    document.getElementById('btnStartGame').addEventListener('click', startMatch);
+    document.getElementById('btnMenuLandscape').addEventListener('click', requestLandscapeMode);
+    document.getElementById('btnHudLandscape').addEventListener('click', requestLandscapeMode);
+    document.getElementById('btnPortraitRotate').addEventListener('click', requestLandscapeMode);
+    document.getElementById('btnPlayAgain').addEventListener('click', startMatch);
+    document.getElementById('btnPauseRestart').addEventListener('click', startMatch);
+    document.getElementById('btnPause').addEventListener('click', togglePause);
+    document.getElementById('btnResume').addEventListener('click', togglePause);
+    document.getElementById('btnPauseMenu').addEventListener('click', returnToMenu);
+    document.getElementById('btnEndMenu').addEventListener('click', returnToMenu);
+
+    document.getElementById('btnMute').addEventListener('click', () => {
+      const muted = sfx.toggleMute();
+      document.getElementById('iconSoundOn').classList.toggle('hidden', muted);
+      document.getElementById('iconSoundOff').classList.toggle('hidden', !muted);
+    });
+
+    function handleResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', () => setTimeout(handleResize, 120));
+
+    // -------------------------------------------------------------------------
+    // 14. BUCLE DE RENDERIZADO PRINCIPAL
+    // -------------------------------------------------------------------------
+    let menuCameraAngle = 0;
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      if (gameState === 'PLAYING') {
+        updateSimulation(dt);
+      } else if (gameState === 'MENU') {
+        // Cámara panorámica orbital sobre la arena 3D en el menú principal
+        menuCameraAngle += dt * 0.18;
+        camera.position.set(Math.cos(menuCameraAngle) * 58, 28, Math.sin(menuCameraAngle) * 58);
+        camera.lookAt(0, 3, 0);
+        for (const s of worldStars) {
+          s.starVisual.rotation.y += dt * 2;
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.onload = function () {
+      updateMenuStats();
+      buildArenaMap();
+      for (let i = 0; i < 16; i++) spawnWorldStar();
+      lastTime = performance.now();
+      requestAnimationFrame(animate);
+    };
+  </script>
+</body>
+</html>
